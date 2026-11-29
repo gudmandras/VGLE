@@ -37,7 +37,8 @@ class StatAlgorithm(QgsProcessingAlgorithm):
         self.onlySelected = False
         self.useSingle = False
         self.backup_data = {}
-        
+
+        self.version = '2026-11-30-01'        
 
     def tr(self, string):
         return QCoreApplication.translate('Processing', string)
@@ -61,6 +62,7 @@ class StatAlgorithm(QgsProcessingAlgorithm):
         return self.tr("Calculates fragmentation indices for the input polygon layer.")
 
     def processAlgorithm(self, parameters, context, feedback):
+        feedback.pushWarning(f"Plugin version: {self.version}\n")
         timeStamp = datetime.fromtimestamp(time.time()).strftime("%d_%m_%Y_%H_%M_%S")
         results = {}
         filePath = self.parameterAsVectorLayer(parameters, 'Inputlayer', context).source()
@@ -122,10 +124,11 @@ class StatAlgorithm(QgsProcessingAlgorithm):
         ]
         vgle_gpkgs.deleteTable(gpkg_path, mergedBELayer)
 
+        self.actualHolderAttribute = parameters["AEByField"]
         ae_data = vgle_gpkgs.calculateStatDataForIndicesFileGPKG(self, gpkg_path, tempLayerName, parameters["AEByField"])
-        mergedBELayer = vgle_gpkgs.createMergedFileGPKG(self, gpkg_path, tempLayerName, context, feedback)
-        _, __ = vgle_gpkgs.calculateTotalDistancesGPKG(self, gpkg_path, mergedBELayer)
-        ae_merged_data = vgle_gpkgs.calculateStatDataMergedForIndicesGPKG(self, gpkg_path, mergedBELayer, parameters["AEByField"])
+        mergedAELayer = vgle_gpkgs.createMergedFileGPKG(self, gpkg_path, tempLayerName, context, feedback)
+        _, __ = vgle_gpkgs.calculateTotalDistancesGPKG(self, gpkg_path, mergedAELayer)
+        ae_merged_data = vgle_gpkgs.calculateStatDataMergedForIndicesGPKG(self, gpkg_path, mergedAELayer, parameters["AEByField"])
         merged_dict = {
             row[0]: row[1:]
             for row in ae_merged_data
@@ -135,7 +138,7 @@ class StatAlgorithm(QgsProcessingAlgorithm):
             if row[0] in merged_dict else row
             for row in ae_data
         ]
-        vgle_gpkgs.deleteTable(gpkg_path, mergedBELayer)
+        vgle_gpkgs.deleteTable(gpkg_path, mergedAELayer)
 
         vgle_gpkgs.populateFragmentationIndicatorsTableGPKG(gpkg_path, statTable, be_data, ae_data)
 

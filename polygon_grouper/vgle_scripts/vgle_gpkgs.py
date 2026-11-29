@@ -288,7 +288,35 @@ def copyFieldGPKG(gpkg_path, layer_name, source_field, target_field):
     conn.commit()
     conn.close()
 
+def copyTable(gpkg_path, source_layer_name, target_layer_name): 
+    conn = sqlite3.connect(gpkg_path)
+    cur = conn.cursor()
 
+    cur.execute(f'PRAGMA table_info({source_layer_name})')
+    columns = [row[1] for row in cur.fetchall()]
+    column_list = ', '.join(f'"{col}"' for col in columns)
+
+    try:
+        cur.execute(f"""
+                    CREATE TABLE {target_layer_name} AS
+                    SELECT {column_list}
+                    FROM {source_layer_name}
+                    WHERE 1 = 0
+        """)
+
+        cur.execute(f"""
+            INSERT INTO {target_layer_name} ({column_list})
+            SELECT {column_list}
+            FROM {source_layer_name}
+        """)
+
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+
+    conn.commit()
+    conn.close()
 
 def saveDistanceMatrix(gpkg_path, layer_name, matrix):
     conn = sqlite3.connect(gpkg_path)
@@ -361,6 +389,27 @@ def filterDistanceMatrix(gpkg_path, distance_matrix, distance):
         filteredMatrix[source][target] = dist
     return filteredMatrix
 
+def filterExchangeLog(gpkg_path, exchange_log):
+    conn = sqlite3.connect(gpkg_path)
+    cur = conn.cursor()
+    pass
+
+
+
+def filterFrequencyFile(gpkg_path, swap_frequency):
+    query = f"""
+        DELETE FROM "{swap_frequency}"
+        WHERE rowid NOT IN (
+            SELECT MIN(rowid)
+            FROM "{swap_frequency}"
+            GROUP BY
+                MIN("from", "to"),
+                MAX("from", "to")
+        )
+    """
+
+
+
 def createStatTableGPKG(self, gpkg_path, layer_name):
     target_layer_name = f'{layer_name}_indicators'
     conn = sqlite3.connect(gpkg_path)
@@ -421,13 +470,13 @@ def createStatTableForIndicesGPKG(self, gpkg_path, layer_name):
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             "Holder ID" TEXT,
             "BE # of polygons" INTEGER,
-            "BE Sum area value" REAL,
+            "BE Total area" REAL,
             "BE Distance (m)" REAL,
             "AE # of polygons" INTEGER,
-            "AE Sum area value" REAL,
+            "AE Total area" REAL,
             "AE Distance (m)" REAL,
             "CH # of polygons" REAL,
-            "CH Sum area value" REAL,
+            "CH Total area" REAL,
             "CH Distance (m)" REAL,
             "HFI" REAL,
             "PFI" REAL,
@@ -953,6 +1002,9 @@ def createGroupFlag(gpkg_path, layer_name, holderAttribute, groupHolders, attrib
 
 def createPreferenceFlag(gpkg_path, layer_name,  ids, attributeName='preference'):
     conn = sqlite3.connect(gpkg_path)
+    conn.enable_load_extension(True)
+    conn.load_extension("mod_spatialite")
+    conn.enable_load_extension(False)
     cur = conn.cursor()
 
     cur.execute(f"PRAGMA table_info('{layer_name}')")
@@ -1335,7 +1387,7 @@ def populateFragmentationIndicatorsTableGPKG(gpkg_path, stat_layer_name, be_data
         UPDATE "{stat_layer_name}" AS s
         SET
             "BE # of polygons" = ?,
-            "BE Sum area value" = ?,
+            "BE Total area" = ?,
             "BE Distance (m)" = ?
         WHERE s."Holder ID" = ?
     """, [(x[1], x[2], x[3], x[0]) for x in be_data])
@@ -1345,7 +1397,7 @@ def populateFragmentationIndicatorsTableGPKG(gpkg_path, stat_layer_name, be_data
         UPDATE "{stat_layer_name}" AS s
         SET
             "AE # of polygons" = ?,
-            "AE Sum area value" = ?,
+            "AE Total area" = ?,
             "AE Distance (m)" = ?
         WHERE s."Holder ID" = ?
     """, [(x[1], x[2], x[3], x[0]) for x in ae_data])
@@ -1354,9 +1406,9 @@ def populateFragmentationIndicatorsTableGPKG(gpkg_path, stat_layer_name, be_data
     cur.execute(f"""
         UPDATE "{stat_layer_name}" AS s
         SET
-            "CH # of polygons" = ROUND(ABS(s."BE # of polygons" - s."AE # of polygons"), 3),
-            "CH Sum area value" = ROUND(ABS(s."BE Sum area value" - s."AE Sum area value"), 3),
-            "CH Distance (m)" = ROUND(ABS(s."BE Distance (m)" - s."AE Distance (m)"), 3),
+            "CH # of polygons" = ROUND(s."AE # of polygons" - s."BE # of polygons", 3),
+            "CH Total area" = ROUND(s."AE Total area" - s."BE Total area", 3),
+            "CH Distance (m)" = ROUND(s."AE Distance (m)" - s."BE Distance (m)", 3),
             "HFI" = 
                 CASE 
                     WHEN s."BE # of polygons" = 0 THEN 0
@@ -1364,8 +1416,8 @@ def populateFragmentationIndicatorsTableGPKG(gpkg_path, stat_layer_name, be_data
                 END,
             "PFI" = 
                 CASE 
-                    WHEN s."BE Sum area value" = 0 THEN 0
-                    ELSE ROUND(((ROUND(s."AE Sum area value" / s."BE Sum area value", 3) - 1) * 100), 3)
+                    WHEN s."BE Total area" = 0 THEN 0
+                    ELSE ROUND(((ROUND(s."AE Total area" / s."BE Total area", 3) - 1) * 100), 3)
                 END,
             "HDI" = 
                 CASE 
@@ -1830,7 +1882,7 @@ def update_changeLogGPKG(self, holder, targetHolder, holderCombinationForChange,
         feature = holderCombinationForChange[i]
 
         cur.execute(f"""
-            INSERT INTO "{self.changeLog}" (
+            INSERT INTO "{self.exchangeLog}" (
                 "Change_ID",
                 "Polygon_ID",
                 "Before_holder",
@@ -1848,7 +1900,7 @@ def update_changeLogGPKG(self, holder, targetHolder, holderCombinationForChange,
         feature = targetCombinationForChange[i]
 
         cur.execute(f"""
-            INSERT INTO "{self.changeLog}" (
+            INSERT INTO "{self.exchangeLog}" (
                 "Change_ID",
                 "Polygon_ID",
                 "Before_holder",
@@ -2090,12 +2142,12 @@ def saveInteractionOutput3GPKG(self):
 
     return output_table
 
-def createExchangeLog(self):
+def createExchangeLog(self, table_name='exchange_log'):
     gpkg_path, layer_name = self.layer
     conn = sqlite3.connect(gpkg_path)
     cur = conn.cursor()
 
-    output_table = f"{layer_name}_change_log"
+    output_table = f"{layer_name}_{table_name}"
 
     cur.execute(f'DROP TABLE IF EXISTS "{output_table}"')
     cur.execute("DELETE FROM gpkg_contents WHERE table_name = ?", (output_table,))

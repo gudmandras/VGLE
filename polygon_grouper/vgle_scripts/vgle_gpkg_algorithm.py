@@ -25,6 +25,7 @@ from qgis.core import (QgsProject,
                        QgsProcessingParameterNumber,
                        QgsProcessingParameterEnum,
                        QgsProcessingParameterField,
+                       QgsProcessingParameterString,
                        QgsProcessingParameterDefinition,
                        QgsProcessingParameterFeatureSource,
                        QgsProcessingParameterFile,
@@ -93,7 +94,13 @@ class PolygonGrouperGPKG(QgsProcessingAlgorithm):
         child.setFlags(child.flags() | QgsProcessingParameterDefinition.FlagHidden)
         self.addParameter(child)
 
-        self.version = '2026-06-15-01'
+        polygon_id = QgsProcessingParameterString('PolygonID', '', defaultValue='None')  
+        polygon_id.setFlags(polygon_id.flags() | QgsProcessingParameterDefinition.FlagHidden)
+        self.addParameter(polygon_id)
+
+        self.developerMode = False
+
+        self.version = '2026-11-30-01'
 
     def name(self):
         return 'polygon_grouper_gpkg'
@@ -159,6 +166,7 @@ class PolygonGrouperGPKG(QgsProcessingAlgorithm):
         self.stats = parameters['Stats']
         self.simply = parameters['Simply']
         self.child = self.parameterAsBool(parameters, 'IS_CHILD', context)
+        polygonID = self.parameterAsString(parameters, 'PolygonID', context) if self.parameterAsString(parameters, 'PolygonID', context) != 'None' else None
 
         filePath = self.parameterAsVectorLayer(parameters, 'Inputlayer', context).source()
         directory = os.path.dirname(filePath)
@@ -177,7 +185,10 @@ class PolygonGrouperGPKG(QgsProcessingAlgorithm):
             return {}
         
         self.holderAttribute = vgle_gpkgs.setHolderFieldGPKG(gpkg_path, tempLayerName, parameters["AssignedByField"])
-        self.idAttribute = vgle_gpkgs.createIdFieldGPKG(gpkg_path, tempLayerName)
+        if self.child and polygonID:
+            self.idAttribute = polygonID
+        else:
+            self.idAttribute = vgle_gpkgs.createIdFieldGPKG(gpkg_path, tempLayerName)
         holdersWithHoldings, holdersHoldingNumber = vgle_gpkgs.getHoldersHoldingsGPKG(gpkg_path, tempLayerName, self.holderAttribute, self.idAttribute)
         vgle_gpkgs.sortHolderWithHoldings(holdersWithHoldings)
         holdingsWithArea = vgle_gpkgs.getHoldingsAreasGPKG(gpkg_path, tempLayerName, self.weight, self.idAttribute)
@@ -212,18 +223,18 @@ class PolygonGrouperGPKG(QgsProcessingAlgorithm):
         feedback.pushInfo('Total distances calculated')
 
         if parameters['Stats']:
-            indicatorTable = vgle_gpkgs.createStatTableGPKG(self, gpkg_path, tempLayerName)
-            vgle_gpkgs.calculateStatDataGPKG(self, gpkg_path, tempLayerName, indicatorTable, 'BE', self.holderAttribute)
+            #indicatorTable = vgle_gpkgs.createStatTableGPKG(self, gpkg_path, tempLayerName)
+            #vgle_gpkgs.calculateStatDataGPKG(self, gpkg_path, tempLayerName, indicatorTable, 'BE', self.holderAttribute)
             
             self.interactionTable = vgle_utils.createInteractionOutput(self.holdersWithHoldings)
             self.potentialInteractionTable = vgle_utils.createInteractionOutput(self.holdersWithHoldings)
             
-            mergedBELayer = vgle_gpkgs.createMergedFileGPKG(self, gpkg_path, tempLayerName, context, feedback)
-            _, __ = vgle_gpkgs.calculateTotalDistancesGPKG(self, gpkg_path, mergedBELayer)
-            mergedBETable = vgle_gpkgs.calculateStatDataMergedGPKG(self, gpkg_path, mergedBELayer, self.holderAttribute, timeStamp)
-            vgle_gpkgs.deleteTable(gpkg_path, mergedBELayer)
-            vgle_gpkgs.calculateIndexDataGPKG(gpkg_path, indicatorTable, 'BE', mergedBETable)
-            vgle_gpkgs.deleteTable(gpkg_path, mergedBETable)
+            #mergedBELayer = vgle_gpkgs.createMergedFileGPKG(self, gpkg_path, tempLayerName, context, feedback)
+            #_, __ = vgle_gpkgs.calculateTotalDistancesGPKG(self, gpkg_path, mergedBELayer)
+            #mergedBETable = vgle_gpkgs.calculateStatDataMergedGPKG(self, gpkg_path, mergedBELayer, self.holderAttribute, timeStamp)
+            #vgle_gpkgs.deleteTable(gpkg_path, mergedBELayer)
+            #vgle_gpkgs.calculateIndexDataGPKG(gpkg_path, indicatorTable, 'BE', mergedBETable)
+            #vgle_gpkgs.deleteTable(gpkg_path, mergedBETable)
 
         feedback.setCurrentStep(1)
         if feedback.isCanceled():
@@ -232,7 +243,7 @@ class PolygonGrouperGPKG(QgsProcessingAlgorithm):
         # Start one of the functions
         self.turn = 0
         self.layer = (gpkg_path, tempLayerName)
-        self.changeLog = vgle_gpkgs.createExchangeLog(self)
+        self.exchangeLog = vgle_gpkgs.createExchangeLog(self)
         self.actualIdAttribute, self.actualHolderAttribute = copy.copy(self.idAttribute), copy.copy(self.holderAttribute)   
         oneSeedBoolean = vgle_gpkgs.checkSeedNumberGPKG(self, feedback)
         if not oneSeedBoolean:
@@ -267,22 +278,27 @@ class PolygonGrouperGPKG(QgsProcessingAlgorithm):
                 exc_freq_table, changes = vgle_gpkgs.saveInteractionOutput1GPKG(self)
                 swap_freq_table = vgle_gpkgs.saveInteractionOutput2GPKG(self)  
                 potential_swap_table = vgle_gpkgs.saveInteractionOutput3GPKG(self)             
-                vgle_gpkgs.calculateStatDataGPKG(self, gpkg_path, tempLayerName, indicatorTable, 'AE', self.actualHolderAttribute)
-                _, __ = vgle_gpkgs.calculateTotalDistancesGPKG(self, gpkg_path, mergedLayer)
-                mergedAETable = vgle_gpkgs.calculateStatDataMergedGPKG(self, gpkg_path, mergedLayer, self.actualHolderAttribute, timeStamp)
-                vgle_gpkgs.calculateIndexDataGPKG(gpkg_path, indicatorTable, 'AE', mergedAETable)
-                vgle_gpkgs.calculateIndexDifferencesGPKG(self, gpkg_path, tempLayerName, indicatorTable, changes)
+                #vgle_gpkgs.calculateStatDataGPKG(self, gpkg_path, tempLayerName, indicatorTable, 'AE', self.actualHolderAttribute)
+                #_, __ = vgle_gpkgs.calculateTotalDistancesGPKG(self, gpkg_path, mergedLayer)
+                #mergedAETable = vgle_gpkgs.calculateStatDataMergedGPKG(self, gpkg_path, mergedLayer, self.actualHolderAttribute, timeStamp)
+                #vgle_gpkgs.calculateIndexDataGPKG(gpkg_path, indicatorTable, 'AE', mergedAETable)
+                #vgle_gpkgs.calculateIndexDifferencesGPKG(self, gpkg_path, tempLayerName, indicatorTable, changes)
                 #vgle_gpkgs.calculateIndexDataGPKG(gpkg_path, indicatorTable, 'CH', mergedAETable)
-                vgle_gpkgs.deleteTable(gpkg_path, mergedAETable)
+                #vgle_gpkgs.deleteTable(gpkg_path, mergedAETable)
 
                 results['SWAP_FREQ_TABLE'] = swap_freq_table
 
-            if len(parameters["AssignedByField"]) == 1:
-                vgle_gpkgs.copyFieldGPKG(gpkg_path, tempLayerName, self.actualHolderAttribute, parameters["AssignedByField"][0])
+            #if len(parameters["AssignedByField"]) == 1:
+            #    vgle_gpkgs.copyFieldGPKG(gpkg_path, tempLayerName, self.actualHolderAttribute, parameters["AssignedByField"][0])
 
             vgle_gpkgs.deleteTable(gpkg_path, self.distanceMatrixTable)
             vgle_gpkgs.deleteIndexes(self.layer[0], self.layer[1])
             vgle_gpkgs.deleteIndexes(self.layer[0], mergedLayer)
+
+            if self.developerMode:
+                vgle_gpkgs.copyTable(gpkg_path, self.exchangeLog, f"{layer_name}_change_log")
+
+            #vgle_gpkgs.filterExchangeLog(gpkg_path, self.exchangeLog)
 
             if not self.child:
                 gpkg_path, layer_name = self.layer
@@ -333,7 +349,7 @@ class PolygonGrouperGPKG(QgsProcessingAlgorithm):
             feedback.setCurrentStep(self.steps)
             vgle_utils.endLogging()   
             results['OUTPUT'] = f'{gpkg_path}|layername={tempLayerName}'
-            results['CLOG'] =  f'{gpkg_path}|layername={self.changeLog}'
+            results['CLOG'] =  f'{gpkg_path}|layername={self.exchangeLog}'
             results['MERGED'] = f'{gpkg_path}|layername={mergedLayer}'
             return results
         else:
@@ -353,6 +369,6 @@ class PolygonGrouperGPKG(QgsProcessingAlgorithm):
                 feedback.reportError('Something went wrong, no change was made! See log for more details.')
             vgle_utils.endLogging()
             results['OUTPUT'] = swappedLayer
-            results['CLOG'] =  f'{gpkg_path}|layername={self.changeLog}'
+            results['CLOG'] =  f'{gpkg_path}|layername={self.exchangeLog}'
             results['MERGED'] = mergedLayer
             return results 

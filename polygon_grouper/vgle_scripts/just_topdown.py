@@ -84,6 +84,10 @@ class JustTopDownAlgorithm(QgsProcessingAlgorithm):
                                                 minValue=0, defaultValue=0)
         simplfy.setFlags(simplfy.flags() | QgsProcessingParameterDefinition.FlagAdvanced)
         self.addParameter(simplfy)
+        polygon_id = QgsProcessingParameterField('PolygonID', 'Polygon ID by field', type=QgsProcessingParameterField.String,
+                                                      parentLayerParameterName='Inputlayer', defaultValue=None)  
+        polygon_id.setFlags(polygon_id.flags() | QgsProcessingParameterDefinition.FlagAdvanced)
+        self.addParameter(polygon_id)
         ralgorithm = QgsProcessingParameterEnum('ralgorithm', 'Desired R algorithm',
                                                        options=['cluster_louvain', 'cluster_leiden'],
                                                        allowMultiple=False, defaultValue='cluster_louvain')
@@ -98,11 +102,11 @@ class JustTopDownAlgorithm(QgsProcessingAlgorithm):
 
         resolution = QgsProcessingParameterNumber('resolution', 'Resolution value for cluster_louvain R algorithm',
                                                 type=QgsProcessingParameterNumber.Double,
-                                                minValue=0.0001, maxValue=2.0, defaultValue=0.2)
+                                                minValue=0.0001, maxValue=2.0, defaultValue=0.02)
         resolution.setFlags(resolution.flags() | QgsProcessingParameterDefinition.FlagAdvanced)
         self.addParameter(resolution)
 
-        self.version = '2026-06-14-01'
+        self.version = '2026-11-30-01'
 
     def tr(self, string):
         return QCoreApplication.translate('Processing', string)
@@ -240,6 +244,8 @@ class JustTopDownAlgorithm(QgsProcessingAlgorithm):
         group_paths = {}
         counter = 1
         self.colList = [self.parameterAsString(parameters, 'AssignedByField', context), self.parameterAsString(parameters, 'BalancedByField', context)]
+        if self.parameterAsString(parameters, 'PolygonID', context):
+            self.colList.append(self.parameterAsString(parameters, 'PolygonID', context))
         if self.preference:
             self.colList.append(preferenceAttribute)
 
@@ -274,7 +280,8 @@ class JustTopDownAlgorithm(QgsProcessingAlgorithm):
                     'StrictHFI': parameters['StrictHFI'],
                     'Simply': parameters['Simply'],
                     'Stats': False,
-                    'IS_CHILD': True
+                    'IS_CHILD': True,
+                    'PolygonID': parameters['PolygonID']
                 }, context=context, feedback=feedback, is_child_algorithm=True)
             feedback.setCurrentStep(counter)
             feedback.pushInfo(f'Group {key} processing finished!')
@@ -332,22 +339,18 @@ class JustTopDownAlgorithm(QgsProcessingAlgorithm):
 
             geom_col = cur.fetchone()[0]
 
-            if self.preference:
-                cur.execute(f'CREATE TABLE "{target_table}" AS SELECT {self.colList[0]}, {self.colList[1]}, {self.colList[2]}, {geom_col} FROM "{source_table}" WHERE 1=0;')
-                query = f"""
-                INSERT INTO "{target_table}" ({self.colList[0]}, {self.colList[1]}, {self.colList[2]}, {geom_col}) 
-                SELECT {self.colList[0]}, {self.colList[1]}, {self.colList[2]}, {geom_col} FROM "{source_table}" 
-                WHERE "{self.holderAttribute}" IN ({placeholders})
-                """
-                cur.execute(query, fids)
-            else:
-                cur.execute(f'CREATE TABLE "{target_table}" AS SELECT {self.colList[0]}, {self.colList[1]}, {geom_col} FROM "{source_table}" WHERE 1=0;')
-                query = f"""
-                INSERT INTO "{target_table}" ({self.colList[0]}, {self.colList[1]}, {geom_col}) 
-                SELECT {self.colList[0]}, {self.colList[1]}, {geom_col} FROM "{source_table}" 
-                WHERE "{self.holderAttribute}" IN ({placeholders})
-                """
-                cur.execute(query, fids)
+            columns = self.colList.copy()
+            columns.append(geom_col)
+
+            column_list = ', '.join(columns)
+
+            cur.execute(f'CREATE TABLE "{target_table}" AS SELECT {column_list} FROM "{source_table}" WHERE 1=0;')
+            query = f"""
+            INSERT INTO "{target_table}" ({column_list}) 
+            SELECT {column_list} FROM "{source_table}" 
+            WHERE "{self.holderAttribute}" IN ({placeholders})
+            """
+            cur.execute(query, fids)
 
             cur.execute(f'ALTER TABLE "{target_table}" ADD COLUMN topdown_group REAL;')
 
@@ -401,7 +404,7 @@ class JustTopDownAlgorithm(QgsProcessingAlgorithm):
 
             geom_col = cur.fetchone()[0]
 
-            cur.execute(f'CREATE TABLE "{target_table}" AS SELECT {self.colList[0]}, {self.colList[1]}, {geom_col} FROM "{source_table}" WHERE 1=0;')
+            cur.execute(f'CREATE TABLE "{target_table}" AS SELECT {self.colList[0]}, {self.colList[1]},  {geom_col} FROM "{source_table}" WHERE 1=0;')
 
             #query = f"""
             #    INSERT INTO "{target_table}" ({self.colList[0]}, {self.colList[1]}, {geom_col}) 
