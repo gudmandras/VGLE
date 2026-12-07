@@ -81,14 +81,33 @@ class PolygonGrouperGPKG(QgsProcessingAlgorithm):
         strict2 = QgsProcessingParameterBoolean('StrictHFI', "Strict condition on polygons number per holder", defaultValue=False)
         strict2.setFlags(strict2.flags() | QgsProcessingParameterDefinition.FlagAdvanced)
         self.addParameter(strict2)
-        stats = QgsProcessingParameterBoolean('Stats', "Generate statistics", defaultValue=False)
-        stats.setFlags(stats.flags() | QgsProcessingParameterDefinition.FlagAdvanced)
-        self.addParameter(stats)
+        #stats = QgsProcessingParameterBoolean('Stats', "Generate statistics", defaultValue=False)
+        #stats.setFlags(stats.flags() | QgsProcessingParameterDefinition.FlagAdvanced)
+        #self.addParameter(stats)
+
         simplfy = QgsProcessingParameterNumber('Simply', "Number of holding combinations to analyze:",
                                                 type=QgsProcessingParameterNumber.Integer,
                                                 minValue=0, defaultValue=0)
         simplfy.setFlags(simplfy.flags() | QgsProcessingParameterDefinition.FlagAdvanced)
         self.addParameter(simplfy)
+
+        excWeight = QgsProcessingParameterNumber('excWeight', "Weight for exchange frequency values:",
+                                                type=QgsProcessingParameterNumber.Integer,
+                                                minValue=1, defaultValue=9)
+        excWeight.setFlags(simplfy.flags() | QgsProcessingParameterDefinition.FlagAdvanced)
+        self.addParameter(excWeight)
+
+        swapWeight = QgsProcessingParameterNumber('swapWeight', "Weight for swap frequency values:",
+                                                type=QgsProcessingParameterNumber.Integer,
+                                                minValue=1, defaultValue=3)
+        swapWeight.setFlags(simplfy.flags() | QgsProcessingParameterDefinition.FlagAdvanced)
+        self.addParameter(swapWeight)
+
+        potWeight = QgsProcessingParameterNumber('potWeight', "Weight for potential swap frequency values:",
+                                                type=QgsProcessingParameterNumber.Integer,
+                                                minValue=1, defaultValue=1)
+        potWeight.setFlags(simplfy.flags() | QgsProcessingParameterDefinition.FlagAdvanced)
+        self.addParameter(potWeight)
 
         child = QgsProcessingParameterBoolean('IS_CHILD', '', defaultValue=False)
         child.setFlags(child.flags() | QgsProcessingParameterDefinition.FlagHidden)
@@ -106,7 +125,7 @@ class PolygonGrouperGPKG(QgsProcessingAlgorithm):
         return 'polygon_grouper_gpkg'
 
     def displayName(self):
-        return 'Polygon regrouper GPKG'
+        return 'Regrouper'
 
     def group(self):
         return 'vgle'
@@ -135,6 +154,7 @@ class PolygonGrouperGPKG(QgsProcessingAlgorithm):
         # overall progress through the model
         #import ptvsd
         #ptvsd.debug_this_thread()
+        parameters['Stats'] = True
         self.counter = 0
         results = {}
 
@@ -165,6 +185,7 @@ class PolygonGrouperGPKG(QgsProcessingAlgorithm):
         self.strictHFI = parameters['StrictHFI']
         self.stats = parameters['Stats']
         self.simply = parameters['Simply']
+        self.freqWeights = [parameters['excWeight'], parameters['swapWeight'], parameters['potWeight']]
         self.child = self.parameterAsBool(parameters, 'IS_CHILD', context)
         polygonID = self.parameterAsString(parameters, 'PolygonID', context) if self.parameterAsString(parameters, 'PolygonID', context) != 'None' else None
 
@@ -286,6 +307,8 @@ class PolygonGrouperGPKG(QgsProcessingAlgorithm):
                 #vgle_gpkgs.calculateIndexDataGPKG(gpkg_path, indicatorTable, 'CH', mergedAETable)
                 #vgle_gpkgs.deleteTable(gpkg_path, mergedAETable)
 
+                swap_freq_table = vgle_gpkgs.createMergedFrequencyFileGPKG(self, gpkg_path, swap_freq_table, exc_freq_table, potential_swap_table, context, feedback)
+
                 results['SWAP_FREQ_TABLE'] = swap_freq_table
 
             #if len(parameters["AssignedByField"]) == 1:
@@ -298,7 +321,7 @@ class PolygonGrouperGPKG(QgsProcessingAlgorithm):
             if self.developerMode:
                 vgle_gpkgs.copyTable(gpkg_path, self.exchangeLog, f"{layer_name}_change_log")
 
-            #vgle_gpkgs.filterExchangeLog(gpkg_path, self.exchangeLog)
+            vgle_gpkgs.filterExchangeLog(gpkg_path, self.exchangeLog)
 
             if not self.child:
                 gpkg_path, layer_name = self.layer
@@ -317,7 +340,7 @@ class PolygonGrouperGPKG(QgsProcessingAlgorithm):
                     uri,
                     QgsProcessingContext.LayerDetails(mergedLayer, context.project())
                 )
-
+                
                 if parameters['Stats']:
                     cleaned_name = swap_freq_table.replace('"', '').replace("'", '').strip()
                     uri = f'{gpkg_path}|layername={cleaned_name}'
@@ -326,7 +349,7 @@ class PolygonGrouperGPKG(QgsProcessingAlgorithm):
                         uri,
                         QgsProcessingContext.LayerDetails(swap_freq_table, context.project())
                     )
-
+                    """
                     cleaned_name = exc_freq_table.replace('"', '').replace("'", '').strip()
                     uri = f'{gpkg_path}|layername={cleaned_name}'
                     feedback.pushInfo(f"URI: {uri}")
@@ -342,6 +365,7 @@ class PolygonGrouperGPKG(QgsProcessingAlgorithm):
                         uri,
                         QgsProcessingContext.LayerDetails(potential_swap_table, context.project())
                     )
+                    """
 
             mainEndTime = time.time()
             logging.debug(f'Script time:{mainEndTime-mainStartTime}')

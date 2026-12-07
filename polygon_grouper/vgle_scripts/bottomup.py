@@ -96,6 +96,8 @@ class BottomUpAlgorithm(QgsProcessingAlgorithm):
         resultOption.setFlags(resultOption.flags() | QgsProcessingParameterDefinition.FlagAdvanced)
         self.addParameter(resultOption)
 
+        self.developerMode = False
+
         self.version = '2026-11-30-01'
 
     def tr(self, string):
@@ -108,7 +110,7 @@ class BottomUpAlgorithm(QgsProcessingAlgorithm):
         return 'upstream'
 
     def displayName(self):
-        return self.tr('Bottom up script')
+        return self.tr('Bottom-up')
 
     def group(self):
         return self.tr('vgle')
@@ -296,6 +298,11 @@ class BottomUpAlgorithm(QgsProcessingAlgorithm):
             vgle_gpkgs.deleteTable(gpkg_path, self.distanceMatrixTable)
             vgle_gpkgs.deleteIndexes(self.layer[0], self.layer[1])
             vgle_gpkgs.deleteIndexes(self.layer[0], mergedLayer)
+
+            if self.developerMode:
+                vgle_gpkgs.copyTable(gpkg_path, self.exchangeLog, f"{layer_name}_change_log")
+
+            vgle_gpkgs.filterExchangeLog(gpkg_path, self.exchangeLog)
 
             gpkg_path, layer_name = self.layer
             cleaned_name = layer_name.replace('"', '').replace("'", '').strip()

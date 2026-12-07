@@ -50,7 +50,7 @@ class StatAlgorithm(QgsProcessingAlgorithm):
         return 'frag_stat'
 
     def displayName(self):
-        return self.tr('Fragmentation indicators')
+        return self.tr('Indicators')
 
     def group(self):
         return self.tr('vgle')
@@ -111,14 +111,19 @@ class StatAlgorithm(QgsProcessingAlgorithm):
 
         be_data = vgle_gpkgs.calculateStatDataForIndicesFileGPKG(self, gpkg_path, tempLayerName, parameters["BEByField"])
         mergedBELayer = vgle_gpkgs.createMergedFileGPKG(self, gpkg_path, tempLayerName, context, feedback)
-        _, __ = vgle_gpkgs.calculateTotalDistancesGPKG(self, gpkg_path, mergedBELayer)
+        _, self.totalDistance = vgle_gpkgs.calculateTotalDistancesGPKG(self, gpkg_path, mergedBELayer)
         be_merged_data = vgle_gpkgs.calculateStatDataMergedForIndicesGPKG(self, gpkg_path, mergedBELayer, parameters["BEByField"])
         merged_dict = {
             row[0]: row[1:]
             for row in be_merged_data
         }
+        #be_data = [
+        #    (row[0], merged_dict[row[0]][0], row[2], merged_dict[row[0]][1])
+        #    if row[0] in merged_dict else row
+        #    for row in be_data
+        #]
         be_data = [
-            (row[0], merged_dict[row[0]][0], row[2], merged_dict[row[0]][1])
+            (row[0], row[1], row[2], merged_dict[row[0]][1])
             if row[0] in merged_dict else row
             for row in be_data
         ]
@@ -127,7 +132,7 @@ class StatAlgorithm(QgsProcessingAlgorithm):
         self.actualHolderAttribute = parameters["AEByField"]
         ae_data = vgle_gpkgs.calculateStatDataForIndicesFileGPKG(self, gpkg_path, tempLayerName, parameters["AEByField"])
         mergedAELayer = vgle_gpkgs.createMergedFileGPKG(self, gpkg_path, tempLayerName, context, feedback)
-        _, __ = vgle_gpkgs.calculateTotalDistancesGPKG(self, gpkg_path, mergedAELayer)
+        _, self.totalDistance = vgle_gpkgs.calculateTotalDistancesGPKG(self, gpkg_path, mergedAELayer)
         ae_merged_data = vgle_gpkgs.calculateStatDataMergedForIndicesGPKG(self, gpkg_path, mergedAELayer, parameters["AEByField"])
         merged_dict = {
             row[0]: row[1:]

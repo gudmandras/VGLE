@@ -118,7 +118,7 @@ class JustTopDownAlgorithm(QgsProcessingAlgorithm):
         return 'just_topdown'
 
     def displayName(self):
-        return self.tr('Just top down script')
+        return self.tr('Top-down')
 
     def group(self):
         return self.tr('vgle')
@@ -243,6 +243,7 @@ class JustTopDownAlgorithm(QgsProcessingAlgorithm):
         results['OUTPUT'] = []
         group_paths = {}
         counter = 1
+        #self.colList = [self.parameterAsString(parameters, 'AssignedByField', context), self.parameterAsString(parameters, 'BalancedByField', context)]
         self.colList = [self.parameterAsString(parameters, 'AssignedByField', context), self.parameterAsString(parameters, 'BalancedByField', context)]
         if self.parameterAsString(parameters, 'PolygonID', context):
             self.colList.append(self.parameterAsString(parameters, 'PolygonID', context))
@@ -256,7 +257,7 @@ class JustTopDownAlgorithm(QgsProcessingAlgorithm):
             if topdownGroupsLayer is None:
                 topdownGroupsLayer = self.createEmptyGroup(timeStamp, key, 'topdown_groups', group)
                 topdownGroupsLayerMerged = self.createEmptyGroup(timeStamp, key, 'topdown_groups_merged', group)
-                topdownChangeLog = self.createEmptyChangeLog(timeStamp, 'topdown_groups_change_log')
+                topdownChangeLog = self.createEmptyChangeLog(timeStamp, 'topdown_groups_exchange')
 
 
             if self.preference:
@@ -265,7 +266,7 @@ class JustTopDownAlgorithm(QgsProcessingAlgorithm):
                 workLayer = QgsVectorLayer(f'{gpkg_path}|layername={group_table}', f"group_{key}", "ogr")
 
             feedback.pushInfo(f'Group {key} processing started with {group_rows} features')
-            tempResult = processing.run("Polygon Grouper:polygon_grouper_gpkg", {
+            tempResult = processing.run("Polygon Regrouper:polygon_grouper_gpkg", {
                     'Inputlayer': workLayer,
                     'Preference': parameters['Preference'],
                     'AssignedByField': [parameters['AssignedByField']],
@@ -299,6 +300,9 @@ class JustTopDownAlgorithm(QgsProcessingAlgorithm):
             vgle_gpkgs.deleteTable(gpkg, merged)
             gpkg, clog = clog_uri.split("|layername=")
             vgle_gpkgs.deleteTable(gpkg, clog)
+
+        self.filterTopdownOutput(topdownGroupsLayer, context)
+        self.filterTopdownOutput(topdownGroupsLayerMerged, context)
 
         cleaned_name = topdownGroupsLayer.replace('"', '').replace("'", '').strip()
         uri = f'{gpkg_path}|layername={cleaned_name}'
@@ -404,7 +408,9 @@ class JustTopDownAlgorithm(QgsProcessingAlgorithm):
 
             geom_col = cur.fetchone()[0]
 
-            cur.execute(f'CREATE TABLE "{target_table}" AS SELECT {self.colList[0]}, {self.colList[1]},  {geom_col} FROM "{source_table}" WHERE 1=0;')
+            #cur.execute(f'CREATE TABLE "{target_table}" AS SELECT CAST(0 AS INTEGER) AS "topdown_group", {self.colList[0]}, {self.colList[1]},  {geom_col} FROM "{source_table}" WHERE 1=0;')
+
+            cur.execute(f'CREATE TABLE "{target_table}" AS SELECT CAST(0 AS INTEGER) AS "topdown_group", {self.colList[0]}, {self.colList[1]}, {geom_col} FROM "{source_table}" WHERE 1=0;')
 
             #query = f"""
             #    INSERT INTO "{target_table}" ({self.colList[0]}, {self.colList[1]}, {geom_col}) 
@@ -413,7 +419,7 @@ class JustTopDownAlgorithm(QgsProcessingAlgorithm):
             #"""
             #cur.execute(query, fids)
 
-            cur.execute(f'ALTER TABLE "{target_table}" ADD COLUMN topdown_group REAL;')
+            #cur.execute(f'ALTER TABLE "{target_table}" ADD COLUMN topdown_group REAL;')
 
             conn.commit()
 
@@ -560,6 +566,24 @@ class JustTopDownAlgorithm(QgsProcessingAlgorithm):
 
         return layer
 
+    def filterTopdownOutput(self, output, context):
+        gpkg_path, source_table = self.layer
+        conn = sqlite3.connect(gpkg_path)
+        cur = conn.cursor()
+
+        cur.execute(f"SELECT column_name FROM gpkg_geometry_columns WHERE table_name = '{source_table}';")
+        geom_col = cur.fetchone()[0]
+
+
+        toDeleteAttr = [attr for attr in vgle_gpkgs.getFieldNamesGPKG(gpkg_path, output) if attr not in ["topdown_group", geom_col, 'beforeHolder', 'afterHolder', 'polygon_id']]
+        vgle_gpkgs.deleteField(gpkg_path, output, toDeleteAttr)
+
+        conn.commit()
+        
+        cur.execute(f'UPDATE "{output}" SET afterHolder = beforeHolder WHERE afterHolder is NULL;')
+
+        conn.commit()
+        conn.close()
 
     #def postProcessAlgorithm(self, context, feedback):
     #    delete_shapefiles(self.locked_files)

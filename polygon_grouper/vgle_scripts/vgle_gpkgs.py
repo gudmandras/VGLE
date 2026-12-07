@@ -392,6 +392,27 @@ def filterDistanceMatrix(gpkg_path, distance_matrix, distance):
 def filterExchangeLog(gpkg_path, exchange_log):
     conn = sqlite3.connect(gpkg_path)
     cur = conn.cursor()
+    cur.execute(f"""
+        DELETE FROM "{exchange_log}"
+        WHERE rowid IN (
+            SELECT rid
+            FROM (
+                SELECT
+                    rowid AS rid,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY
+                            "polygon_id",
+                            MIN("BeforeHolder", "AfterHolder"),
+                            MAX("BeforeHolder", "AfterHolder")
+                        ORDER BY rowid ASC
+                    ) AS rn
+                FROM "{exchange_log}"
+            )
+            WHERE rn > 1
+        )
+    """)
+    conn.commit()
+    conn.close()
     pass
 
 
@@ -607,6 +628,103 @@ def createMergedFileGPKG(self, gpkg_path, layer_name, context, feedback):
     #del mergedLayer, dissolvedLayer, differences, options, result
 
     return output_layer_name
+
+def createMergedFrequencyFileGPKG(self, gpkg_path, swap_frequency, exchange_frequency, potential_frequency, context, feedback):
+    gpkg_path, layer_name = self.layer
+    conn = sqlite3.connect(gpkg_path)
+    cur = conn.cursor()
+
+    merge_table = f"{layer_name}_frequency_merge"
+
+    output_table = f"{layer_name}_frequency"
+
+    cur.execute(f"""UPDATE "{potential_frequency}" SET "weight" = 1 WHERE "weight" > 1""")
+
+    conn.commit()
+
+    cur.execute(f"""
+            CREATE TABLE "{merge_table}" (
+                "from" TEXT,
+                "to" TEXT,
+                "weight" INTEGER
+            )
+        """)
+
+    cur.execute("""
+        INSERT INTO gpkg_contents (table_name, data_type, identifier, description)
+        VALUES (?, 'attributes', ?, 'Merge frequency')
+    """, (merge_table, merge_table))
+
+    conn.commit()
+
+    cur.execute(f"""INSERT INTO "{merge_table}" ("from", "to", "weight")
+    SELECT "from", "to", "weight" * {self.freqWeights[0]}
+    FROM "{exchange_frequency}" """)
+
+    cur.execute(f"""INSERT INTO "{merge_table}" ("from", "to", "weight")
+    SELECT "from", "to", "weight" * {self.freqWeights[1]}
+    FROM "{swap_frequency}" """)
+
+    cur.execute(f"""INSERT INTO "{merge_table}" ("from", "to", "weight")
+    SELECT "from", "to", "weight" * {self.freqWeights[2]}
+    FROM "{potential_frequency}" """)
+
+    conn.commit()
+
+    cur.execute(f"""
+            CREATE TABLE "{output_table}" (
+                "from" TEXT,
+                "to" TEXT,
+                "weight" INTEGER
+            )
+        """)
+    
+    cur.execute("""
+        INSERT INTO gpkg_contents (table_name, data_type, identifier, description)
+        VALUES (?, 'attributes', ?, 'Frequency')
+    """, (output_table, output_table))
+
+    conn.commit()
+
+    cur.execute(f"""
+        INSERT INTO "{output_table}" ("from", "to", "weight")
+        SELECT "from", "to", "weight"
+        FROM (
+            SELECT CASE
+                WHEN "from" < "to" THEN "from"
+                ELSE "to"
+            END AS "from",
+            CASE
+                WHEN "from" < "to" THEN "to"
+                ELSE "from"
+            END AS "to",
+            SUM("weight") AS "weight"
+            FROM "{merge_table}"
+            GROUP BY
+                CASE
+                    WHEN "from" < "to" THEN "from"
+                    ELSE "to"
+                END,
+                CASE
+                    WHEN "from" < "to" THEN "to"
+                    ELSE "from"
+                END
+            )
+        ORDER BY
+            "to" ASC,
+            "from" ASC
+        """)
+
+    conn.commit()
+    conn.close()
+
+    deleteTable(gpkg_path, merge_table)
+    deleteTable(gpkg_path, swap_frequency)
+    deleteTable(gpkg_path, exchange_frequency)
+    deleteTable(gpkg_path, potential_frequency)
+
+    return output_table
+
 
 def deleteTable(gpkg_path, layer_name):
     conn = sqlite3.connect(gpkg_path)
@@ -2142,7 +2260,7 @@ def saveInteractionOutput3GPKG(self):
 
     return output_table
 
-def createExchangeLog(self, table_name='exchange_log'):
+def createExchangeLog(self, table_name='exchange_table'):
     gpkg_path, layer_name = self.layer
     conn = sqlite3.connect(gpkg_path)
     cur = conn.cursor()
